@@ -1,0 +1,336 @@
+/* Workflow Health Check: fixed rules over an n8n or Make export. No AI, no network calls.
+   Works in the browser (window.HealthCheck) and in Node (module.exports). */
+(function (root, make) {
+  if (typeof module === "object" && module.exports) module.exports = make();
+  else root.HealthCheck = make();
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  const RULES = {
+    secret: {
+      severity: "critical", title: "A password or key is typed into a step",
+      why: "Anyone who can open or export this workflow can read it. Copies end up in backups, chats and version history.",
+      fix: "Replace the key at the provider first, because this one should be treated as leaked. Then store the new one in the tool's credentials or connections area.",
+    },
+    duplicate: {
+      severity: "high", title: "The same event could be processed twice",
+      why: "Many services resend a webhook when they do not get a quick reply. Without a check, a resend creates a second order, invoice or message.",
+      fix: "Look up the event or order ID before creating anything, use an update-or-create action, or send an idempotency key if the receiving service supports one.",
+    },
+    noErrorPath: {
+      severity: "high", title: "Nobody is told when a run fails",
+      why: "A failed run can sit in the history unseen until a customer or colleague notices the missing result.",
+      fix: "n8n: set an error workflow in the workflow settings that sends an alert with the workflow name and the failed step.",
+    },
+    hiddenError: {
+      severity: "high", title: "A step fails and the workflow carries on",
+      why: "The run is marked as successful even though this step did not do its job, and later steps may work with missing data.",
+      fix: "Connect the step's error output to an alert or a review list, or let the run stop.",
+    },
+    noHandler: {
+      severity: "high", title: "No step has an error handler",
+      why: "One bad record stops the run at that point. Depending on the settings, repeated errors can switch the whole scenario off.",
+      fix: "Add an error route to the steps that call other services: retry it, or save the record for review and send an alert.",
+    },
+    noRetry: {
+      severity: "medium", title: "Calls to other services are not retried",
+      why: "Short outages and rate limits are normal. Without a retry, one brief failure loses the run.",
+      fix: "Turn on retry with a wait between tries for steps that read data. For steps that create something, add duplicate protection first, then retry.",
+    },
+    paging: {
+      severity: "medium", title: "A list may be cut off after the first page",
+      why: "Most services return a limited number of records per request. The workflow looks fine in testing and quietly misses records once there is more data.",
+      fix: "Turn on Return All or pagination, or loop until no next page is returned. If the limit is deliberate, write that in the step's note.",
+    },
+    disabled: {
+      severity: "low", title: "Switched-off steps are still in the workflow",
+      why: "The next person cannot tell whether the step was removed on purpose or switched off during a test and forgotten.",
+      fix: "Delete the step, or add a note saying why it is off.",
+    },
+    unconnected: {
+      severity: "low", title: "Steps that nothing leads to",
+      why: "These steps never run. Someone reading the workflow may believe they do.",
+      fix: "Connect or delete them.",
+    },
+    pinned: {
+      severity: "low", title: "Saved test data is inside the export",
+      why: "Pinned data is often copied from a real run, so sharing the file can share customer details.",
+      fix: "Unpin the data before exporting or sharing the workflow.",
+    },
+  };
+  const ORDER = { critical: 0, high: 1, medium: 2, low: 3 };
+
+  /* ---------- secrets ---------- */
+  const SECRET_PATTERNS = [
+    [/\b[sr]k_live_[A-Za-z0-9]{10,}/, "Stripe live key"],
+    [/\bsk-[A-Za-z0-9_-]{20,}/, "AI provider key"],
+    [/\bAKIA[0-9A-Z]{16}\b/, "AWS access key"],
+    [/\bgh[pousr]_[A-Za-z0-9]{30,}/, "GitHub token"],
+    [/\bgithub_pat_[A-Za-z0-9_]{30,}/, "GitHub token"],
+    [/\bxox[abprs]-[A-Za-z0-9-]{10,}/, "Slack token"],
+    [/hooks\.slack\.com\/services\/[A-Za-z0-9/]{20,}/, "Slack webhook address"],
+    [/\bAIza[0-9A-Za-z_-]{30,}/, "Google API key"],
+    [/\bpat[A-Za-z0-9]{14}\.[a-f0-9]{40,}/, "Airtable token"],
+    [/\bshpat_[a-fA-F0-9]{20,}/, "Shopify token"],
+    [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, "private key"],
+    [/\bBearer\s+[A-Za-z0-9._~+/-]{16,}/, "bearer token"],
+    [/\bBasic\s+[A-Za-z0-9+/]{16,}={0,2}/, "basic login"],
+    [/[?&](?:api[_-]?key|access[_-]?token|token|secret|key)=([A-Za-z0-9._-]{12,})/i, "key in a web address"],
+  ];
+  const SECRET_NAME = /^(authorization|x-api-key|api[-_ ]?key|apikey|x-auth-token|access[-_]?token|auth[-_]?token|client[-_]?secret|password|secret)$/i;
+  // YOUR_TOKEN, <api key>, __OPENAI_KEY__ and similar are blanks to fill in, not leaked keys
+  const isPlaceholder = (v) => /your|replace|insert|change.?me|placeholder|example|x{5,}|\*{3,}/i.test(v) || /^[<[_{]/.test(v) || /^[A-Z]+([_-][A-Z]+)*$/.test(v);
+  const isExpression = (v) => /^=/.test(v) || /\{\{.*\}\}/.test(v);
+  const mask = (v) => (v.length <= 8 ? "****" : v.slice(0, 4) + "****" + v.slice(-2));
+
+  function findSecrets(value, out = []) {
+    if (typeof value === "string") {
+      for (const [re, label] of SECRET_PATTERNS) {
+        const m = value.match(re);
+        if (!m) continue;
+        const found = m[1] || m[0].replace(/^(Bearer|Basic)\s+/, "");
+        if (!isPlaceholder(found)) out.push(label + " (" + mask(found) + ")");
+        break;
+      }
+    } else if (Array.isArray(value)) {
+      value.forEach((v) => findSecrets(v, out));
+    } else if (value && typeof value === "object") {
+      const n = value.name || value.key;
+      const named = typeof n === "string" && SECRET_NAME.test(n) && typeof value.value === "string" ? [[n, value.value]] : [];
+      const direct = Object.entries(value).filter(([k, v]) => SECRET_NAME.test(k) && typeof v === "string");
+      const before = out.length;
+      Object.values(value).forEach((v) => findSecrets(v, out));
+      if (out.length === before) {
+        for (const [k, v] of named.concat(direct)) {
+          if (v.length >= 8 && !isExpression(v) && !isPlaceholder(v.replace(/^(Bearer|Basic)\s+/, ""))) out.push(k + " (" + mask(v) + ")");
+        }
+      }
+    }
+    return out;
+  }
+
+  // POST is also used to ask a question. These calls do not create a record.
+  const ASKS_ONLY = /openai|anthropic|generativelanguage|ollama|openrouter|perplexity|mistral\.ai|groq|\/(completions|messages\/count|search|query|token|oauth2?|login|auth|graphql|generate|embeddings)\b/i;
+
+  const LIST_HINT = /[?&](limit|per_page|page_size|pagesize|page|offset|maxresults)=/i;
+  function looksLikeList(url) {
+    if (typeof url !== "string") return false;
+    if (LIST_HINT.test(url)) return true;
+    const path = url.replace(/^=/, "").replace(/[?#].*$/, "").replace(/\/+$/, "");
+    const last = path.split("/").pop() || "";
+    return /^[a-z][a-z_-]*[^s\W]s(\.json)?$/i.test(last) && !/status$/i.test(last);
+  }
+
+  function collector() {
+    const map = new Map();
+    return {
+      add(rule, step, detail) {
+        if (!map.has(rule)) map.set(rule, []);
+        map.get(rule).push({ step, detail: detail || "" });
+      },
+      list() {
+        return [...map.entries()]
+          .map(([rule, steps]) => ({ rule, ...RULES[rule], steps }))
+          .sort((a, b) => ORDER[a.severity] - ORDER[b.severity]);
+      },
+    };
+  }
+
+  /* ---------- n8n ---------- */
+  const N8N_INTERNAL = new Set(("set if switch filter merge code function functionItem noOp stickyNote splitInBatches splitOut aggregate " +
+    "itemLists dateTime wait respondToWebhook executeWorkflow limit sort removeDuplicates summarize html markdown crypto xml " +
+    "extractFromFile convertToFile compression editImage stopAndError renameKeys compareDatasets form executionData " +
+    "readWriteFile debugHelper moveBinaryData spreadsheetFile start webhook jwt totp dataTable").split(" "));
+  const SENDS_BY_DEFAULT = new Set(["slack", "gmail", "emailSend", "telegram", "discord", "microsoftTeams", "postgres", "mySql"]);
+  const WRITE_OP = /^(create|append|insert|send|post|add|upload|sendAndWait|book|executeQuery)/i;
+  const UPSERT_OP = /(upsert|appendOrUpdate|createOrUpdate)/i;
+  const LOOKUP_OP = /^(get|getAll|search|read|find|lookup|select|rowExists|rowNotExists)/i;
+  const shortType = (t) => String(t || "").split(".").pop();
+  const isLangchain = (t) => /langchain/i.test(t || "");
+
+  function checkN8n(wf) {
+    const c = collector();
+    const nodes = (wf.nodes || []).filter((n) => n && shortType(n.type) !== "stickyNote");
+    const byName = new Map(nodes.map((n) => [n.name, n]));
+    // some exports link steps by id instead of name
+    const byId = new Map(nodes.map((n) => [n.id, n.name]));
+    const nameOf = (k) => (byName.has(k) ? k : byId.get(k));
+    const out = new Map(), incoming = new Set(), feedsAi = new Set();
+    for (const [rawFrom, kinds] of Object.entries(wf.connections || {})) {
+      const from = nameOf(rawFrom);
+      for (const [kind, ports] of Object.entries(kinds || {})) {
+        (ports || []).forEach((port, i) => (port || []).forEach((l) => {
+          const to = l && nameOf(l.node);
+          if (!to || !from) return;
+          if (kind === "main") {
+            if (!out.has(from)) out.set(from, []);
+            out.get(from).push({ node: to, port: i });
+            incoming.add(to);
+          } else feedsAi.add(from);
+        }));
+      }
+    }
+    const live = nodes.filter((n) => !n.disabled);
+    const t = (n) => shortType(n.type);
+    const isTrigger = (n) => /trigger$/i.test(t(n)) || /^(webhook|start|cron|interval|emailReadImap)$/.test(t(n));
+    const isManual = (n) => /^(manualTrigger|start)$/.test(t(n));
+    const params = (n) => n.parameters || {};
+    const op = (n) => String(params(n).operation || "");
+    const method = (n) => String(params(n).method || params(n).requestMethod || "GET").toUpperCase();
+    const isHttp = (n) => t(n) === "httpRequest";
+    const isOutside = (n) => !isTrigger(n) && (isLangchain(n.type)
+      ? /^(agent|chainLlm|openAi|anthropic|informationExtractor|textClassifier)$/.test(t(n))
+      : !N8N_INTERNAL.has(t(n)));
+    const hasIdempotency = (n) => /idempotency/i.test(JSON.stringify(params(n)));
+    const isWrite = (n) => {
+      if (hasIdempotency(n) || UPSERT_OP.test(op(n))) return false;
+      if (isHttp(n)) return method(n) === "POST" && !ASKS_ONLY.test(params(n).url || "");
+      if (!isOutside(n) || isLangchain(n.type)) return false;
+      return op(n) ? WRITE_OP.test(op(n)) : SENDS_BY_DEFAULT.has(t(n));
+    };
+    const isLookup = (n) => (isHttp(n) ? method(n) === "GET" : (isOutside(n) || t(n) === "dataTable") && LOOKUP_OP.test(op(n)));
+
+    // error alerts: a workflow that is itself the error handler, or only started by hand, needs none
+    const automatic = live.some((n) => isTrigger(n) && !isManual(n) && t(n) !== "errorTrigger" && t(n) !== "executeWorkflowTrigger");
+    if (automatic && !(wf.settings && wf.settings.errorWorkflow)) c.add("noErrorPath", "Workflow settings", "no error workflow is set");
+
+    for (const n of nodes) {
+      if (n.disabled) c.add("disabled", n.name);
+      findSecrets(params(n)).forEach((s) => c.add("secret", n.name, s));
+      if (!isTrigger(n) && !incoming.has(n.name) && !feedsAi.has(n.name)) c.add("unconnected", n.name);
+    }
+    for (const n of live) {
+      const onError = n.onError || (n.continueOnFail ? "continueRegularOutput" : "");
+      if (onError === "continueRegularOutput") c.add("hiddenError", n.name, "set to continue after an error");
+      if (onError === "continueErrorOutput") {
+        const links = wf.connections || {};
+        const ports = (links[n.name] || links[n.id] || {}).main || [];
+        const last = ports[ports.length - 1];
+        if (ports.length < 2 || !last || !last.length) c.add("hiddenError", n.name, "has an error output that goes nowhere");
+      }
+      if (isOutside(n) && !n.retryOnFail) c.add("noRetry", n.name);
+      if (isHttp(n)) {
+        const opt = params(n).options || {};
+        if (method(n) === "GET" && !opt.pagination && looksLikeList(params(n).url)) c.add("paging", n.name, "reads a list, no pagination set");
+      } else if (isOutside(n) && /^getAll/i.test(op(n)) && params(n).returnAll !== true) {
+        c.add("paging", n.name, "Return All is off, limit " + (params(n).limit || "left at the default"));
+      }
+    }
+
+    // duplicates: walk forward from each webhook-style trigger until a guard is met
+    const hit = new Set();
+    for (const start of live.filter((n) => t(n) === "webhook" || /^(stripe|shopify|woocommerce|typeform|calendly|jotform|github)Trigger$/i.test(t(n)))) {
+      const seen = new Set(), queue = [[start.name, false]];
+      while (queue.length) {
+        const [name, looked] = queue.pop();
+        const key = name + "|" + looked;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const n = byName.get(name);
+        if (!n) continue;
+        let nowLooked = looked;
+        if (!n.disabled) {
+          if (t(n) === "removeDuplicates") continue;
+          if (looked && /^(if|filter|switch)$/.test(t(n))) continue;
+          if (isWrite(n)) hit.add(n.name);
+          if (isLookup(n)) nowLooked = true;
+        }
+        (out.get(name) || []).forEach((l) => queue.push([l.node, nowLooked]));
+      }
+    }
+    hit.forEach((name) => c.add("duplicate", name, "runs after a webhook with no duplicate check before it"));
+
+    const pins = Object.keys(wf.pinData || {}).filter((k) => (wf.pinData[k] || []).length);
+    pins.forEach((k) => c.add("pinned", k));
+    return { tool: "n8n", name: wf.name || "Untitled workflow", stepCount: nodes.length, findings: c.list() };
+  }
+
+  /* ---------- Make ---------- */
+  const MAKE_INTERNAL = /^(builtin|util|gateway|regexp|json|csv|xml|datastore|tools|code|scenario-service|placeholder|flow-control|math|markdown|archive|image)$/i;
+  const actionOf = (m) => String(m.module || "").split(":").pop();
+  const appOf = (m) => String(m.module || "").split(":")[0];
+
+  function checkMake(bp) {
+    const c = collector();
+    const scenario = (bp.metadata && bp.metadata.scenario) || {};
+    const all = [];
+    const label = (m) => {
+      const d = m.metadata && m.metadata.designer && m.metadata.designer.name;
+      return (d || m.module || "step") + " [" + m.id + "]";
+    };
+    const isHttp = (m) => appOf(m) === "http";
+    const method = (m) => String((m.mapper && m.mapper.method) || "get").toUpperCase();
+    const outside = (m) => !MAKE_INTERNAL.test(appOf(m));
+    const isWrite = (m) => {
+      if (!outside(m) || /idempotency/i.test(JSON.stringify(m.mapper || {})) || /upsert|createorupdate/i.test(actionOf(m))) return false;
+      if (/openai|gemini|anthropic|perplexity|mistral/i.test(appOf(m))) return false;
+      return isHttp(m) ? method(m) === "POST" && !ASKS_ONLY.test((m.mapper || {}).url || "") : /^(action)?(create|add|send|insert|append|upload|post)/i.test(actionOf(m));
+    };
+    const isLookup = (m) => /^(action)?(search|find|get|exist|list|filter)/i.test(actionOf(m)) || (isHttp(m) && method(m) === "GET");
+
+    // guard = a filter on a step after a lookup, or a filter on this step after a lookup
+    (function walk(flow, st) {
+      for (const m of flow || []) {
+        all.push(m);
+        const filtered = !!(m.filter && (m.filter.conditions || []).length);
+        if (st.looked && filtered) st = { ...st, guarded: true };
+        if (st.webhook && !st.guarded && isWrite(m)) c.add("duplicate", label(m), "runs after a webhook with no duplicate check before it");
+        if (/webhook/i.test(m.module || "") && !/respond/i.test(m.module)) st = { ...st, webhook: true };
+        if (isLookup(m)) st = { ...st, looked: true };
+        (m.routes || []).forEach((r) => walk(r.flow, { ...st }));
+      }
+    })(bp.flow, { webhook: false, looked: false, guarded: false });
+
+    const calls = all.filter(outside);
+    const handled = all.some((m) => (m.onerror || []).length);
+    if (calls.length && !handled) c.add("noHandler", "Whole scenario", scenario.dlq ? "" : "and incomplete runs are not kept");
+    for (const m of all) {
+      findSecrets([m.mapper, m.parameters]).forEach((s) => c.add("secret", label(m), s));
+      const handlers = (m.onerror || []).map((h) => String(h.module || ""));
+      if (handlers.some((h) => /builtin:(Ignore|Resume)$/i.test(h)) && m.onerror.length === 1) c.add("hiddenError", label(m), "errors are skipped without an alert");
+      const retries = scenario.dlq === true || handlers.some((h) => /(Break|Retry)$/i.test(h));
+      if (outside(m) && !retries) c.add("noRetry", label(m));
+      const mp = m.mapper || {};
+      if (isHttp(m) && method(m) === "GET" && looksLikeList(mp.url)) c.add("paging", label(m), "reads a list with a single request");
+      else if (outside(m) && !isHttp(m) && /^(action)?(search|list|find)/i.test(actionOf(m))) {
+        const lim = Number(mp.limit || mp.maxResults || (m.parameters || {}).limit);
+        if (lim > 1 && lim <= 100) c.add("paging", label(m), "stops after " + lim + " records");
+      }
+    }
+    const orphans = ((bp.metadata && bp.metadata.designer && bp.metadata.designer.orphans) || []).flat();
+    orphans.forEach((m) => {
+      if (!m) return;
+      c.add("unconnected", label(m));
+      findSecrets([m.mapper, m.parameters]).forEach((s) => c.add("secret", label(m), s));
+    });
+    return { tool: "Make", name: bp.name || "Untitled scenario", stepCount: all.length + orphans.length, findings: c.list() };
+  }
+
+  /* ---------- entry ---------- */
+  function check(input) {
+    let data = input;
+    if (typeof input === "string") {
+      try { data = JSON.parse(input); } catch (e) { throw new Error("This file is not valid JSON. Export the workflow again and drop in the .json file."); }
+    }
+    if (Array.isArray(data) && data.length === 1) data = data[0];
+    if (data && data.blueprint) data = data.blueprint;
+    const reader = data && Array.isArray(data.nodes) && data.nodes.length ? checkN8n : data && Array.isArray(data.flow) && data.flow.length ? checkMake : null;
+    if (reader) {
+      try { return reader(data); } catch (e) { throw new Error("This looks like a workflow export, but part of it is damaged or in a form this page does not know."); }
+    }
+    throw new Error("No steps found. This page reads n8n workflow exports and Make blueprints, one at a time.");
+  }
+
+  function toText(r) {
+    const lines = ["Workflow Health Check", r.tool + ": " + r.name + " (" + r.stepCount + " steps)", ""];
+    if (!r.findings.length) lines.push("None of the " + Object.keys(RULES).length + " checks found a problem.");
+    r.findings.forEach((f, i) => {
+      lines.push((i + 1) + ". [" + f.severity.toUpperCase() + "] " + f.title);
+      f.steps.forEach((s) => lines.push("   - " + s.step + (s.detail ? ": " + s.detail : "")));
+      lines.push("   Why: " + f.why, "   Fix: " + f.fix, "");
+    });
+    lines.push("Automatic first pass with fixed rules. It reads the file only: it cannot see live runs, data or business rules.");
+    return lines.join("\n");
+  }
+  return { check, toText, RULES };
+});

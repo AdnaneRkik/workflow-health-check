@@ -1,0 +1,8 @@
+{
+  "name": "workflow-health-check",
+  "version": "1.0.0",
+  "description": "Reads an n8n or Make export in the browser and lists the risks. Fixed rules, no AI, no upload.",
+  "license": "MIT",
+  "private": true,
+  "scripts": { "test": "node --test", "start": "npx wrangler pages dev public" }
+}

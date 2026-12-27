@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Workflow Health Check for n8n and Make | Adnane R. Automations</title>
+  <meta name="description" content="Drop in an n8n or Make export and get a ranked list of risks: missing alerts, duplicate runs, keys typed into steps, cut-off lists. Runs in your browser, nothing is uploaded." />
+  <link rel="canonical" href="https://adnaneautomations.com/demos/workflow-health-check/" />
+  <link rel="icon" type="image/png" href="/assets/favicon.png" />
+  <link rel="stylesheet" href="demo.css?v=1" />
+  <style>
+    .drop { display: block; border: 2px dashed #B9C8DA; border-radius: 14px; background: var(--bg); padding: 34px 20px; text-align: center; cursor: pointer; margin-bottom: 18px; }
+    .drop:hover, .drop.is-over { border-color: var(--accent-deep); background: var(--accent-soft); }
+    .drop b { display: block; font-family: var(--head); font-size: 1.1rem; }
+    .drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    .drop:focus-within { outline: 2px solid var(--accent-deep); outline-offset: 2px; }
+    .sum { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 20px; }
+    .find { border-top: 1px solid var(--line); padding: 20px 0; }
+    .find:last-child { padding-bottom: 0; }
+    .find__h { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 8px; }
+    .find h3 { font-size: 1.06rem; }
+    .find p { margin: 8px 0 0; color: var(--ink-soft); max-width: 72ch; }
+    .find p b { color: var(--ink); }
+    .find ul { margin: 6px 0 0; padding-left: 18px; } .find li { overflow-wrap: anywhere; }
+    .find li span { color: var(--ink-faint); }
+  </style>
+</head>
+<body>
+  <header class="top"><div class="top__in"><a class="top__brand" href="https://adnaneautomations.com/">Adnane R. Automations</a><a class="top__back" href="https://adnaneautomations.com/#demos">← All demos</a></div></header>
+  <main class="page">
+    <span class="tag">Demo with made-up data</span>
+    <h1>Workflow Health Check</h1>
+    <p class="lead">Drop in an n8n or Make export and see what is likely to break, ranked by how much it matters. The file is read in your browser and never uploaded. Fixed rules, no AI.</p>
+
+    <section class="panel">
+      <label class="drop" id="drop"><input type="file" id="file" accept=".json,application/json" /><b>Drop a workflow file here, or click to choose</b><span class="muted">n8n: Download from the workflow menu. Make: Export Blueprint. JSON, up to 5 MB.</span></label>
+      <div class="row"><span class="muted">No file at hand? Try a sample:</span>
+        <button class="btn" data-sample="orders">Order sync (n8n)</button>
+        <button class="btn" data-sample="leads">Lead intake (Make)</button>
+        <button class="btn" data-sample="clean">Order sync, repaired</button></div>
+    </section>
+
+    <div id="error" class="note note--bad" role="alert" hidden></div>
+    <section class="panel" id="result" aria-live="polite" hidden></section>
+
+    <section class="panel">
+      <h2>How it was tested</h2>
+      <ul class="plain">
+        <li>Each kind of problem was planted, one at a time, in a workflow with none. The check found each one and nothing else.</li>
+        <li>It was then run on 75 public exports from GitHub. That turned up false alarms, such as "YOUR_API_KEY" reported as a leaked key, which were fixed and added to the tests.</li>
+        <li>Only a sample of those findings was read by hand, so there is no accuracy figure for real workflows.</li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h2>What this check cannot see</h2>
+      <ul class="plain">
+        <li>It reads the file only. It cannot see live runs, the data itself or your business rules.</li>
+        <li>Some findings need a judgment. A limit of 50 records may be deliberate, and a repeated chat message may not matter.</li>
+        <li>Sub-workflows are not followed, and code inside code steps is only searched for keys.</li>
+      </ul>
+      <p style="margin:16px 0 0">Want a person to look at it? Answer a few questions and I write you a review by hand.</p>
+      <p class="row" style="margin:14px 0 0"><a class="btn btn--main" href="https://adnaneautomations.com/audit">Get a written review</a><a class="btn" href="https://github.com/AdnaneRkik/workflow-health-check">Read the code</a></p>
+    </section>
+  </main>
+  <footer class="foot">Built by Adnane Rkik. The sample workflows and companies are made up.</footer>
+  <script src="checker.js?v=2"></script>
+  <script src="samples.js?v=1"></script>
+  <script>
+    (function () {
+      const $ = (id) => document.getElementById(id);
+      const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+      const LABEL = { critical: "Critical", high: "High", medium: "Medium", low: "Low" };
+
+      function show(input) {
+        $("error").hidden = true;
+        let r;
+        try { r = HealthCheck.check(input); } catch (e) { $("result").hidden = true; $("error").textContent = e.message; $("error").hidden = false; return; }
+        const box = $("result"); box.textContent = ""; box.hidden = false;
+        box.append(el("h2", "", r.name), el("div", "muted", r.tool + ", " + r.stepCount + " steps, " + Object.keys(HealthCheck.RULES).length + " kinds of problem checked"));
+        const sum = el("div", "sum");
+        for (const s of Object.keys(LABEL)) { const n = r.findings.filter((f) => f.severity === s).length; if (n) sum.append(el("span", "pill pill--" + s, n + " " + LABEL[s].toLowerCase())); }
+        if (!r.findings.length) sum.append(el("span", "pill pill--ok", "No problems found by these rules"));
+        box.append(sum);
+        for (const f of r.findings) {
+          const d = el("div", "find"), h = el("div", "find__h");
+          h.append(el("span", "pill pill--" + f.severity, LABEL[f.severity]), el("h3", "", f.title));
+          const ul = el("ul");
+          f.steps.slice(0, 12).forEach((s) => { const li = el("li", "", s.step); if (s.detail) li.append(el("span", "", ": " + s.detail)); ul.append(li); });
+          if (f.steps.length > 12) ul.append(el("li", "", "and " + (f.steps.length - 12) + " more"));
+          const why = el("p"), fix = el("p");
+          why.append(el("b", "", "Why it matters. "), f.why); fix.append(el("b", "", "What to do. "), f.fix);
+          d.append(h, ul, why, fix); box.append(d);
+        }
+        const save = el("button", "btn", "Download this report"); save.style.marginTop = "18px";
+        save.onclick = () => { const a = el("a"); a.href = URL.createObjectURL(new Blob([HealthCheck.toText(r)], { type: "text/plain" })); a.download = "workflow-health-check.txt"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
+        box.append(save);
+        box.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      }
+      function read(file) {
+        if (!file) return;
+        if (file.size > 5e6) { $("result").hidden = true; $("error").textContent = "This file is larger than 5 MB. A workflow export is normally much smaller."; $("error").hidden = false; return; }
+        file.text().then(show);
+      }
+      $("file").onchange = (e) => { read(e.target.files[0]); e.target.value = ""; };
+      const drop = $("drop");
+      ["dragover", "dragenter"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("is-over"); }));
+      ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("is-over"); }));
+      drop.addEventListener("drop", (e) => read(e.dataTransfer.files[0]));
+      document.querySelectorAll("[data-sample]").forEach((b) => { b.onclick = () => show(SAMPLES[b.dataset.sample]); });
+    })();
+  </script>
+</body>
+</html>
