@@ -6,8 +6,16 @@
   <title>Workflow Health Check for n8n and Make | Adnane R. Automations</title>
   <meta name="description" content="Drop in an n8n or Make export and get a ranked list of risks: missing alerts, duplicate runs, keys typed into steps, cut-off lists. Runs in your browser, nothing is uploaded." />
   <link rel="canonical" href="https://adnaneautomations.com/demos/workflow-health-check/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://adnaneautomations.com/demos/workflow-health-check/" />
+  <meta property="og:title" content="Workflow Health Check for n8n and Make" />
+  <meta property="og:description" content="Drop in an n8n or Make export and get a ranked list of risks: missing alerts, duplicate runs, keys typed into steps, cut-off lists. Runs in your browser, nothing is uploaded." />
+  <meta property="og:image" content="https://adnaneautomations.com/demos/workflow-health-check/share.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" type="image/png" href="/assets/favicon.png" />
-  <link rel="stylesheet" href="demo.css?v=1" />
+  <link rel="stylesheet" href="demo.css?v=3" />
   <style>
     .drop { display: block; border: 2px dashed #B9C8DA; border-radius: 14px; background: var(--bg); padding: 34px 20px; text-align: center; cursor: pointer; margin-bottom: 18px; }
     .drop:hover, .drop.is-over { border-color: var(--accent-deep); background: var(--accent-soft); }
@@ -26,11 +34,12 @@
   </style>
 </head>
 <body>
-  <header class="top"><div class="top__in"><a class="top__brand" href="https://adnaneautomations.com/">Adnane R. Automations</a><a class="top__back" href="https://adnaneautomations.com/#demos">← All demos</a></div></header>
+  <header class="top"><div class="top__in"><a class="top__brand" href="https://adnaneautomations.com/">Adnane R. Automations</a><span class="top__side"><a class="top__back" href="https://adnaneautomations.com/#demos">← All demos</a><a class="btn btn--main top__ask" href="https://adnaneautomations.com/#contact">Contact me</a></span></div></header>
   <main class="page">
     <span class="tag">Demo with made-up data</span>
     <h1>Workflow Health Check</h1>
     <p class="lead">Drop in an n8n or Make export and see what is likely to break, ranked by how much it matters. The file is read in your browser and never uploaded. Fixed rules, no AI.</p>
+    <dl class="facts"><div><dt>Built with</dt><dd>JavaScript, fixed rules. Reads n8n and Make exports</dd></div><div><dt>Useful when</dt><dd>You took over workflows and don't know what will break</dd></div><div><dt>Test result</dt><dd>Every planted problem found, then tried on 75 public exports</dd></div></dl>
 
     <section class="panel">
       <label class="drop" id="drop"><input type="file" id="file" accept=".json,application/json" /><b>Drop a workflow file here, or click to choose</b><span class="muted">n8n: Download from the workflow menu. Make: Export Blueprint. JSON, up to 5 MB.</span></label>
@@ -72,7 +81,7 @@
       const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
       const LABEL = { critical: "Critical", high: "High", medium: "Medium", low: "Low" };
 
-      function show(input) {
+      function show(input, first) {
         $("error").hidden = true;
         let r;
         try { r = HealthCheck.check(input); } catch (e) { $("result").hidden = true; $("error").textContent = e.message; $("error").hidden = false; return; }
@@ -95,6 +104,7 @@
         const save = el("button", "btn", "Download this report"); save.style.marginTop = "18px";
         save.onclick = () => { const a = el("a"); a.href = URL.createObjectURL(new Blob([HealthCheck.toText(r)], { type: "text/plain" })); a.download = "workflow-health-check.txt"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
         box.append(save);
+        if (first) { box.prepend(el("p", "muted", "An example. Open your own file above and the result appears here.")); box.firstChild.style.marginTop = 0; return; }
         box.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       }
       function read(file) {
@@ -108,6 +118,7 @@
       ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("is-over"); }));
       drop.addEventListener("drop", (e) => read(e.dataTransfer.files[0]));
       document.querySelectorAll("[data-sample]").forEach((b) => { b.onclick = () => show(SAMPLES[b.dataset.sample]); });
+      show(SAMPLES.orders, true);
     })();
   </script>
 </body>
