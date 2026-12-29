@@ -31,6 +31,7 @@
     .find p b { color: var(--ink); }
     .find ul { margin: 6px 0 0; padding-left: 18px; } .find li { overflow-wrap: anywhere; }
     .find li span { color: var(--ink-faint); }
+    .shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; } figure { margin: 0 0 18px; } figcaption { color: var(--ink-faint); font-size: .9rem; margin-top: 8px; }
   </style>
 </head>
 <body>
@@ -51,6 +52,12 @@
 
     <div id="error" class="note note--bad" role="alert" hidden></div>
     <section class="panel" id="result" aria-live="polite" hidden></section>
+
+    <section class="panel">
+      <h2>The same workflow in n8n</h2>
+      <figure><a href="n8n-before.png"><img class="shot" src="n8n-before.png" width="1500" height="937" loading="lazy" alt="The order sync workflow open in n8n: webhook, get customers, create invoice, add row to order log, a deactivated Slack step and an email step that is not connected" /></a><figcaption>Before: it looks fine in the n8n editor. The check finds 8 problems, starting with a billing key typed into the invoice step.</figcaption></figure>
+      <figure style="margin:0"><a href="n8n-repaired.png"><img class="shot" src="n8n-repaired.png" width="1500" height="937" loading="lazy" alt="The repaired workflow in n8n: a step skips orders already seen, and create invoice has a separate path for errors that ends in a review list" /></a><figcaption>Repaired: orders that arrive twice are skipped, and an invoice that fails goes on a review list. The check finds nothing.</figcaption></figure>
+    </section>
 
     <section class="panel">
       <h2>How it was tested</h2>

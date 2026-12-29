@@ -6,6 +6,8 @@ Live page: https://adnaneautomations.com/demos/workflow-health-check/
 
 This is a public demo. The sample workflows and companies are made up.
 
+![The sample workflow in n8n. The check finds 8 problems in it](public/n8n-before.png)
+
 ## What it checks
 
 | Severity | Check | n8n | Make |
