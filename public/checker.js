@@ -1,9 +1,9 @@
 /* Workflow Health Check: fixed rules over an n8n or Make export. No AI, no network calls.
    Works in the browser (window.HealthCheck) and in Node (module.exports). */
 (function (root, make) {
-  if (typeof module === "object" && module.exports) module.exports = make();
-  else root.HealthCheck = make();
-})(typeof self !== "undefined" ? self : this, function () {
+  if (typeof module === "object" && module.exports) module.exports = make(require("./n8n-defaults.js"));
+  else root.HealthCheck = make(root.N8N_DEFAULTS);
+})(typeof self !== "undefined" ? self : this, function (N8N_DEFAULTS) {
   "use strict";
 
   const RULES = {
@@ -62,34 +62,38 @@
 
   /* ---------- secrets ---------- */
   const SECRET_PATTERNS = [
-    [/\b[sr]k_live_[A-Za-z0-9]{10,}/, "Stripe live key"],
-    [/\bsk-[A-Za-z0-9_-]{20,}/, "AI provider key"],
-    [/\bAKIA[0-9A-Z]{16}\b/, "AWS access key"],
-    [/\bgh[pousr]_[A-Za-z0-9]{30,}/, "GitHub token"],
-    [/\bgithub_pat_[A-Za-z0-9_]{30,}/, "GitHub token"],
-    [/\bxox[abprs]-[A-Za-z0-9-]{10,}/, "Slack token"],
-    [/hooks\.slack\.com\/services\/[A-Za-z0-9/]{20,}/, "Slack webhook address"],
-    [/\bAIza[0-9A-Za-z_-]{30,}/, "Google API key"],
-    [/\bpat[A-Za-z0-9]{14}\.[a-f0-9]{40,}/, "Airtable token"],
-    [/\bshpat_[a-fA-F0-9]{20,}/, "Shopify token"],
-    [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, "private key"],
-    [/\bBearer\s+[A-Za-z0-9._~+/-]{16,}/, "bearer token"],
-    [/\bBasic\s+[A-Za-z0-9+/]{16,}={0,2}/, "basic login"],
-    [/[?&](?:api[_-]?key|access[_-]?token|token|secret|key)=([A-Za-z0-9._-]{12,})/i, "key in a web address"],
+    [/\b[sr]k_live_[A-Za-z0-9]{10,}/g, "Stripe live key"],
+    [/\bsk-[A-Za-z0-9_-]{20,}/g, "AI provider key"],
+    [/\bAKIA[0-9A-Z]{16}\b/g, "AWS access key"],
+    [/\bgh[pousr]_[A-Za-z0-9]{30,}/g, "GitHub token"],
+    [/\bgithub_pat_[A-Za-z0-9_]{30,}/g, "GitHub token"],
+    [/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, "Slack token"],
+    [/hooks\.slack\.com\/services\/[A-Za-z0-9/]{20,}/g, "Slack webhook address"],
+    [/\bAIza[0-9A-Za-z_-]{30,}/g, "Google API key"],
+    [/\bpat[A-Za-z0-9]{14}\.[a-f0-9]{40,}/g, "Airtable token"],
+    [/\bshpat_[a-fA-F0-9]{20,}/g, "Shopify token"],
+    [/-----BEGIN [A-Z ]*PRIVATE KEY-----/g, "private key"],
+    [/\bBearer\s+[A-Za-z0-9._~+/-]{16,}/g, "bearer token"],
+    [/\bBasic\s+[A-Za-z0-9+/]{16,}={0,2}/g, "basic login"],
+    [/[?&](?:api[_-]?key|access[_-]?token|token|secret|key)=([A-Za-z0-9._-]{12,})/gi, "key in a web address"],
+    [/discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]{20,}/g, "Discord webhook address"],
+    [/\b\d{8,10}:AA[\w-]{30,}/g, "Telegram bot token"],
+    [/\b[a-z][a-z0-9+]*:\/\/[^\s/:@"'{}]+:([^\s/@"'{}]{4,})@/gi, "password in a web address"],
+    // const apiKey = "..." in a code step, or "password": "..." in a request body
+    [/(?:api[_-]?key|token|secret|passw(?:or)?d)["']?\s*[:=]\s*["'`](?=[^"'`]*\d)([^"'`\s{}$]{8,})["'`]/gi, "key written in code or text"],
   ];
   const SECRET_NAME = /^(authorization|x-api-key|api[-_ ]?key|apikey|x-auth-token|access[-_]?token|auth[-_]?token|client[-_]?secret|password|secret)$/i;
   // YOUR_TOKEN, <api key>, __OPENAI_KEY__ and similar are blanks to fill in, not leaked keys
   const isPlaceholder = (v) => /your|replace|insert|change.?me|placeholder|example|x{5,}|\*{3,}/i.test(v) || /^[<[_{]/.test(v) || /^[A-Z]+([_-][A-Z]+)*$/.test(v);
   const isExpression = (v) => /^=/.test(v) || /\{\{.*\}\}/.test(v);
-  const mask = (v) => (v.length <= 8 ? "****" : v.slice(0, 4) + "****" + v.slice(-2));
+  const mask = (v) => (v.length < 16 ? v.slice(0, 2) + "****" : v.slice(0, 4) + "****" + v.slice(-2));
 
   function findSecrets(value, out = []) {
     if (typeof value === "string") {
       for (const [re, label] of SECRET_PATTERNS) {
-        const m = value.match(re);
-        if (!m) continue;
-        const found = m[1] || m[0].replace(/^(Bearer|Basic)\s+/, "");
-        if (!isPlaceholder(found)) out.push(label + " (" + mask(found) + ")");
+        const real = [...value.matchAll(re)].map((m) => m[1] || m[0].replace(/^(Bearer|Basic)\s+/, "")).filter((v) => !isPlaceholder(v));
+        if (!real.length) continue;
+        out.push(label + " (" + mask(real[0]) + ")" + (real.length > 1 ? " and " + (real.length - 1) + " more" : ""));
         break;
       }
     } else if (Array.isArray(value)) {
@@ -175,7 +179,12 @@
     const isTrigger = (n) => /trigger$/i.test(t(n)) || /^(webhook|start|cron|interval|emailReadImap)$/.test(t(n));
     const isManual = (n) => /^(manualTrigger|start)$/.test(t(n));
     const params = (n) => n.parameters || {};
-    const op = (n) => String(params(n).operation || "");
+    const op = (n) => {
+      if (params(n).operation) return String(params(n).operation);
+      const [resource, ops] = N8N_DEFAULTS[t(n)] || ["", {}];
+      const r = String(params(n).resource || resource);
+      return (Object.entries(ops).find(([, list]) => list.includes(r)) || [""])[0];
+    };
     const method = (n) => String(params(n).method || params(n).requestMethod || "GET").toUpperCase();
     const isHttp = (n) => t(n) === "httpRequest";
     const isOutside = (n) => !isTrigger(n) && (isLangchain(n.type)
@@ -186,7 +195,7 @@
       if (hasIdempotency(n) || UPSERT_OP.test(op(n))) return false;
       if (isHttp(n)) return method(n) === "POST" && !ASKS_ONLY.test(params(n).url || "");
       if (!isOutside(n) || isLangchain(n.type)) return false;
-      return op(n) ? WRITE_OP.test(op(n)) : SENDS_BY_DEFAULT.has(t(n));
+      return op(n) ? WRITE_OP.test(op(n)) : (!params(n).resource && SENDS_BY_DEFAULT.has(t(n)));
     };
     const isLookup = (n) => (isHttp(n) ? method(n) === "GET" : (isOutside(n) || t(n) === "dataTable") && LOOKUP_OP.test(op(n)));
 
@@ -242,7 +251,7 @@
 
     const pins = Object.keys(wf.pinData || {}).filter((k) => (wf.pinData[k] || []).length);
     pins.forEach((k) => c.add("pinned", k));
-    return { tool: "n8n", name: wf.name || "Untitled workflow", stepCount: nodes.length, findings: c.list() };
+    return { tool: "n8n", name: wf.name || "Untitled workflow", stepCount: nodes.length, checks: 9, findings: c.list() };
   }
 
   /* ---------- Make ---------- */
@@ -303,14 +312,14 @@
       c.add("unconnected", label(m));
       findSecrets([m.mapper, m.parameters]).forEach((s) => c.add("secret", label(m), s));
     });
-    return { tool: "Make", name: bp.name || "Untitled scenario", stepCount: all.length + orphans.length, findings: c.list() };
+    return { tool: "Make", name: bp.name || "Untitled scenario", stepCount: all.length + orphans.length, checks: 7, findings: c.list() };
   }
 
   /* ---------- entry ---------- */
   function check(input) {
     let data = input;
     if (typeof input === "string") {
-      try { data = JSON.parse(input); } catch (e) { throw new Error("This file is not valid JSON. Export the workflow again and drop in the .json file."); }
+      try { data = JSON.parse(input.replace(/^\uFEFF/, "")); } catch (e) { throw new Error("This file is not valid JSON. Export the workflow again and drop in the .json file."); }
     }
     if (Array.isArray(data) && data.length === 1) data = data[0];
     if (data && data.blueprint) data = data.blueprint;
@@ -323,7 +332,7 @@
 
   function toText(r) {
     const lines = ["Workflow Health Check", r.tool + ": " + r.name + " (" + r.stepCount + " steps)", ""];
-    if (!r.findings.length) lines.push("None of the " + Object.keys(RULES).length + " checks found a problem.");
+    if (!r.findings.length) lines.push("None of the " + r.checks + " checks found a problem.");
     r.findings.forEach((f, i) => {
       lines.push((i + 1) + ". [" + f.severity.toUpperCase() + "] " + f.title);
       f.steps.forEach((s) => lines.push("   - " + s.step + (s.detail ? ": " + s.detail : "")));

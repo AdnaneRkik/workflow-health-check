@@ -56,7 +56,7 @@
       <h2>How it was tested</h2>
       <ul class="plain">
         <li>Each kind of problem was planted, one at a time, in a workflow with none. The check found each one and nothing else.</li>
-        <li>It was then run on 75 public exports from GitHub. That turned up false alarms, such as "YOUR_API_KEY" reported as a leaked key, which were fixed and added to the tests.</li>
+        <li>It was then run on 75 public exports from GitHub (35 n8n, 40 Make). That turned up false alarms, such as "YOUR_API_KEY" reported as a leaked key, which were fixed and added to the tests.</li>
         <li>Only a sample of those findings was read by hand, so there is no accuracy figure for real workflows.</li>
       </ul>
     </section>
@@ -66,6 +66,7 @@
       <ul class="plain">
         <li>It reads the file only. It cannot see live runs, the data itself or your business rules.</li>
         <li>Some findings need a judgment. A limit of 50 records may be deliberate, and a repeated chat message may not matter.</li>
+        <li>A lookup followed by a filter or an IF step counts as a check for duplicates. The rules do not read whether it compares the right thing.</li>
         <li>Sub-workflows are not followed, and code inside code steps is only searched for keys.</li>
       </ul>
       <p style="margin:16px 0 0">Want a person to look at it? Answer a few questions and I write you a review by hand.</p>
@@ -73,7 +74,8 @@
     </section>
   </main>
   <footer class="foot">Built by Adnane Rkik. The sample workflows and companies are made up.</footer>
-  <script src="checker.js?v=2"></script>
+  <script src="n8n-defaults.js?v=1"></script>
+  <script src="checker.js?v=3"></script>
   <script src="samples.js?v=1"></script>
   <script>
     (function () {
@@ -86,7 +88,7 @@
         let r;
         try { r = HealthCheck.check(input); } catch (e) { $("result").hidden = true; $("error").textContent = e.message; $("error").hidden = false; return; }
         const box = $("result"); box.textContent = ""; box.hidden = false;
-        box.append(el("h2", "", r.name), el("div", "muted", r.tool + ", " + r.stepCount + " steps, " + Object.keys(HealthCheck.RULES).length + " kinds of problem checked"));
+        box.append(el("h2", "", r.name), el("div", "muted", r.tool + ", " + r.stepCount + " steps, " + r.checks + " kinds of problem checked"));
         const sum = el("div", "sum");
         for (const s of Object.keys(LABEL)) { const n = r.findings.filter((f) => f.severity === s).length; if (n) sum.append(el("span", "pill pill--" + s, n + " " + LABEL[s].toLowerCase())); }
         if (!r.findings.length) sum.append(el("span", "pill pill--ok", "No problems found by these rules"));

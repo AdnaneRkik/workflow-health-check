@@ -90,3 +90,36 @@ test("bad input gives a readable message", () => {
   assert.throws(() => check("{}"), /No steps found/);
   assert.throws(() => check("null"), /No steps found/);
 });
+
+test("an operation left at its default is still understood", () => {
+  // n8n leaves the operation out of the export when it is the default one
+  const swap = (type, parameters) => plant(S.clean, (w) => { node(w, "Skip orders already seen").type = "n8n-nodes-base.noOp"; const n = node(w, "Create invoice"); n.type = type; n.parameters = parameters; });
+  assert.ok(swap("n8n-nodes-base.jira", {}).includes("duplicate"));
+  assert.ok(swap("n8n-nodes-base.notion", { resource: "databasePage" }).includes("duplicate"));
+  assert.ok(swap("n8n-nodes-base.hubspot", { resource: "ticket" }).includes("duplicate"));
+  assert.ok(!swap("n8n-nodes-base.hubspot", {}).includes("duplicate")); // the default for contacts is create or update
+  assert.ok(!swap("n8n-nodes-base.airtable", {}).includes("duplicate")); // the default reads a record
+  assert.ok(!swap("n8n-nodes-base.slack", { resource: "user" }).includes("duplicate"));
+});
+
+test("keys inside code, web addresses and request bodies are found", () => {
+  const code = (jsCode) => plant(S.clean, (w) => { node(w, "Create invoice").parameters.note = jsCode; });
+  for (const v of [
+    'const apiKey = "a8f3k20dkf93";', "let dbPassword = 'winter2026!x';", '{"client_secret": "9f8e7d6c5b4a"}',
+    "https://admin:s3cretpass@shop.example/api/orders.json", "postgres://app:hunter22@db.example:5432/shop",
+    "https://discord.com/api/webhooks/123456789/abcdefghijklmnopqrstuvwxyz", 'const a = "YOUR_API_KEY_1"; const token = "a8f3k20dkf93";',
+  ]) assert.deepEqual(code(v), ["secret"], v);
+  for (const v of [
+    'const apiKey = $env.BILLING_KEY;', 'const apiKey = "YOUR_API_KEY_1";', 'const pageToken = "";', "const token = `${$json.token2}`;",
+    "https://shop.example:8080/a@b", "https://{{ $json.user1 }}:{{ $json.pass1 }}@shop.example/", 'const label = "order 12345678";',
+  ]) assert.deepEqual(code(v), [], v);
+});
+
+test("a file that starts with a byte order mark is read", () => {
+  assert.equal(check("\uFEFF" + JSON.stringify(S.clean)).tool, "n8n");
+});
+
+test("the number of checks shown is the number of rules for that tool", () => {
+  assert.equal(check(S.clean).checks, Object.keys(n8nFaults).length);
+  assert.equal(check(S.cleanMake).checks, Object.keys(makeFaults).length);
+});
