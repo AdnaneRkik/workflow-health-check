@@ -1,4 +1,4 @@
-/* Made-up workflows. The keys below are fake and were never valid. */
+/* Sample workflows. The keys below are fake and were never valid. */
 (function (root, make) {
   if (typeof module === "object" && module.exports) module.exports = make();
   else root.SAMPLES = make();
@@ -7,7 +7,7 @@
   const fakeKey = ["sk", "live", "NOTAREALKEY000demo"].join("_");
 
   const orders = {
-    name: "Order sync (made up)",
+    name: "Order sync (sample)",
     nodes: [
       { id: "1", name: "New order webhook", type: "n8n-nodes-base.webhook", parameters: { path: "orders", httpMethod: "POST" } },
       { id: "2", name: "Get customers", type: "n8n-nodes-base.httpRequest", parameters: { url: "https://shop.example/api/customers" } },
@@ -26,7 +26,7 @@
   };
 
   const leads = {
-    name: "Lead intake (made up)",
+    name: "Lead intake (sample)",
     flow: [
       { id: 1, module: "gateway:CustomWebHook", mapper: {}, metadata: { designer: { name: "Website form" } } },
       { id: 2, module: "hubspotcrm:searchContacts", mapper: { limit: 10 }, metadata: { designer: { name: "Search contacts" } } },
@@ -39,7 +39,7 @@
   };
 
   const clean = {
-    name: "Order sync, repaired (made up)",
+    name: "Order sync, repaired (sample)",
     nodes: [
       { id: "1", name: "New order webhook", type: "n8n-nodes-base.webhook", parameters: { path: "orders", httpMethod: "POST" } },
       { id: "2", name: "Skip orders already seen", type: "n8n-nodes-base.removeDuplicates", parameters: { operation: "removeItemsSeenInPreviousExecutions" } },
@@ -58,7 +58,7 @@
   };
 
   const cleanMake = {
-    name: "Lead intake, repaired (made up)",
+    name: "Lead intake, repaired (sample)",
     flow: [
       { id: 1, module: "gateway:CustomWebHook", mapper: {} },
       { id: 2, module: "hubspotcrm:searchContacts", mapper: { limit: 1 }, onerror: [{ id: 7, module: "builtin:Break", mapper: { count: 3, interval: 15 } }] },

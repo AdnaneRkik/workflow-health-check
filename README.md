@@ -4,7 +4,7 @@ Reads an n8n workflow export or a Make blueprint and lists what is likely to bre
 
 Live page: https://adnaneautomations.com/demos/workflow-health-check/
 
-This is a public demo. The sample workflows and companies are made up.
+The workflows and companies in it are samples.
 
 ![The sample workflow in n8n. The check finds 8 problems in it](public/n8n-before.png)
 
