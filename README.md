@@ -1,5 +1,7 @@
 # Workflow Health Check
 
+[![Tests](https://github.com/AdnaneRkik/workflow-health-check/actions/workflows/tests.yml/badge.svg)](https://github.com/AdnaneRkik/workflow-health-check/actions/workflows/tests.yml)
+
 Reads an n8n workflow export or a Make blueprint and lists what is likely to break, ranked by severity. It runs in the browser. The file is not uploaded, and there is no AI in it.
 
 Live page: https://adnaneautomations.com/demos/workflow-health-check/
