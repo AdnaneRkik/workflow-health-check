@@ -17,9 +17,11 @@ test("clean n8n and Make workflows raise nothing", () => {
 const n8nFaults = {
   noErrorPath: (w) => { delete w.settings.errorWorkflow; },
   noRetry: (w) => { delete node(w, "Get customers").retryOnFail; },
-  duplicate: (w) => { node(w, "Skip orders already seen").type = "n8n-nodes-base.noOp"; },
+  duplicate: (w) => { node(w, "Skip orders already seen").type = "n8n-nodes-base.noOp"; delete node(w, "Create invoice").parameters.headerParameters; },
+  softDuplicate: (w) => { delete node(w, "Create invoice").parameters.headerParameters; },
+  deadRetry: (w) => { node(w, "Get customers").parameters.options.response = { response: { neverError: true } }; },
   paging: (w) => { node(w, "Get customers").parameters.options = {}; },
-  secret: (w) => { node(w, "Create invoice").parameters.headerParameters = { parameters: [{ name: "X-API-Key", value: "abcd1234efgh5678" }] }; },
+  secret: (w) => { node(w, "Create invoice").parameters.headerParameters.parameters.push({ name: "X-API-Key", value: "abcd1234efgh5678" }); },
   hiddenError: (w) => { node(w, "Add or update order log").onError = "continueRegularOutput"; },
   disabled: (w) => { node(w, "Add or update order log").disabled = true; },
   unconnected: (w) => { w.nodes.push({ name: "Lost step", type: "n8n-nodes-base.set", parameters: {} }); },
@@ -44,7 +46,7 @@ test("every rule has at least one planted fault", () => {
 
 test("things that look risky but are fine are left alone", () => {
   assert.deepEqual(plant(S.clean, (w) => { // key comes from an expression, not typed in
-    node(w, "Create invoice").parameters.headerParameters = { parameters: [{ name: "X-API-Key", value: "={{ $env.BILLING_KEY }}" }] };
+    node(w, "Create invoice").parameters.headerParameters.parameters.push({ name: "X-API-Key", value: "={{ $env.BILLING_KEY }}" });
   }), []);
   assert.deepEqual(plant(S.clean, (w) => { // one record, not a list
     const n = node(w, "Get customers"); n.parameters.options = {}; n.parameters.url = "=https://shop.example/api/customers/{{ $json.id }}";
@@ -57,7 +59,7 @@ test("things that look risky but are fine are left alone", () => {
 });
 
 test("false alarms found by running public exports stay fixed", () => {
-  const key = (v) => plant(S.clean, (w) => { node(w, "Create invoice").parameters.headerParameters = { parameters: [{ name: "Authorization", value: v }] }; });
+  const key = (v) => plant(S.clean, (w) => { node(w, "Create invoice").parameters.headerParameters.parameters.push({ name: "Authorization", value: v }); });
   for (const v of ["Bearer YOUR_API_KEY_HERE", "Bearer __OPENAI_API_KEY__", "user_token TOKEN_VALUE_YOUR", "REPLACE_WITH_KEY"]) assert.deepEqual(key(v), [], v);
   assert.deepEqual(key("Bearer 8f3kd02mfk39dkf02mdk"), ["secret"]);
   assert.deepEqual(plant(S.cleanMake, (w) => { // asking an AI service is not creating a record
@@ -113,6 +115,40 @@ test("keys inside code, web addresses and request bodies are found", () => {
     'const apiKey = $env.BILLING_KEY;', 'const apiKey = "YOUR_API_KEY_1";', 'const pageToken = "";', "const token = `${$json.token2}`;",
     "https://shop.example:8080/a@b", "https://{{ $json.user1 }}:{{ $json.pass1 }}@shop.example/", 'const label = "order 12345678";',
   ]) assert.deepEqual(code(v), [], v);
+});
+
+test("other common key headers are found, and an Error Trigger is its own error workflow", () => {
+  for (const name of ["xi-api-key", "X-Api-Token", "X-Auth-Key", "X-Shopify-Access-Token", "Ocp-Apim-Subscription-Key", "PRIVATE-TOKEN"])
+    assert.ok(plant(S.clean, (w) => { node(w, "Create invoice").parameters.headerParameters.parameters.push({ name, value: "abcd1234efgh5678" }); }).includes("secret"), name);
+  assert.ok(!plant(S.clean, (w) => { delete w.settings.errorWorkflow; w.nodes.push({ name: "When a run fails", type: "n8n-nodes-base.errorTrigger", parameters: {} }); }).includes("noErrorPath"));
+});
+
+test("saving the event first and asking whether it was new counts as a duplicate check", () => {
+  const claim = (condition) => plant(S.clean, (w) => {
+    const n = node(w, "Skip orders already seen"); n.type = "n8n-nodes-base.httpRequest"; n.retryOnFail = true;
+    n.parameters = { method: "POST", url: "https://shop.example/claims" };
+    delete node(w, "Create invoice").parameters.headerParameters;
+    w.nodes.push({ name: "Go on?", type: "n8n-nodes-base.if", parameters: { conditions: { conditions: [{ leftValue: condition, rightValue: true }] } } });
+    w.connections["Go on?"] = w.connections["Skip orders already seen"];
+    w.connections["Skip orders already seen"] = { main: [[{ node: "Go on?", type: "main", index: 0 }]] };
+  });
+  assert.deepEqual(claim("={{ $json.first }}"), []);
+  assert.deepEqual(claim("={{ $json.statusCode !== 409 }}"), []);
+  assert.deepEqual(claim("={{ $json.total > 100 }}"), ["duplicate"]); // an ordinary condition is no protection
+});
+
+test("a claim step may have its own way out for errors, for example to tell a person", () => {
+  const build = (errorWay) => plant(S.clean, (w) => {
+    const n = node(w, "Skip orders already seen"); n.type = "n8n-nodes-base.httpRequest"; n.retryOnFail = true; n.onError = errorWay ? "continueErrorOutput" : undefined;
+    n.parameters = { method: "POST", url: "https://shop.example/claims" };
+    delete node(w, "Create invoice").parameters.headerParameters;
+    w.nodes.push({ name: "First time?", type: "n8n-nodes-base.if", parameters: { conditions: { conditions: [{ leftValue: "={{ $json.first }}", rightValue: true }] } } });
+    w.nodes.push({ name: "Tell a person", type: "n8n-nodes-base.slack", retryOnFail: true, parameters: { text: "The list of handled orders does not answer" } });
+    w.connections["First time?"] = w.connections["Skip orders already seen"];
+    w.connections["Skip orders already seen"] = { main: [[{ node: "First time?", type: "main", index: 0 }], [{ node: "Tell a person", type: "main", index: 0 }]] };
+  });
+  assert.deepEqual(build(true), []);
+  assert.deepEqual(build(false), ["duplicate"]); // two normal ways out: the second one is not protected
 });
 
 test("a file that starts with a byte order mark is read", () => {

@@ -15,7 +15,7 @@
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" type="image/png" href="/assets/favicon.png" />
-  <link rel="stylesheet" href="demo.css?v=3" />
+  <link rel="stylesheet" href="demo.css?v=4" />
   <style>
     .drop { display: block; border: 2px dashed #B9C8DA; border-radius: 14px; background: var(--bg); padding: 34px 20px; text-align: center; cursor: pointer; margin-bottom: 18px; }
     .drop:hover, .drop.is-over { border-color: var(--accent-deep); background: var(--accent-soft); }
@@ -39,8 +39,9 @@
   <main class="page">
     <span class="tag">Sample data</span>
     <h1>Workflow Health Check</h1>
-    <p class="lead">Drop in an n8n or Make export and see what is likely to break, ranked by how much it matters. The file is read in your browser and never uploaded. Fixed rules, no AI.</p>
-    <dl class="facts"><div><dt>Built with</dt><dd>JavaScript, fixed rules. Reads n8n and Make exports</dd></div><div><dt>Useful when</dt><dd>You took over workflows and don't know what will break</dd></div><div><dt>Test result</dt><dd>Every planted problem found, then tried on 75 public exports</dd></div></dl>
+    <p class="q">Find out what will break before your customers do.</p>
+    <p class="lead">Drop in an n8n or Make export and see what is likely to break, ranked by how much it matters. The file is read in your browser and never uploaded. The same file always gives the same answer.</p>
+    <dl class="facts"><div><dt>Built with</dt><dd>JavaScript, fixed rules. Reads n8n and Make exports</dd></div><div><dt>Useful when</dt><dd>You took over workflows and don't know what will break</dd></div><div><dt>Test result</dt><dd>Every kind of problem found when it was planted, then tried on 75 public workflows</dd></div></dl>
 
     <section class="panel">
       <label class="drop" id="drop"><input type="file" id="file" accept=".json,application/json" /><b>Drop a workflow file here, or click to choose</b><span class="muted">n8n: Download from the workflow menu. Make: Export Blueprint. JSON, up to 5 MB.</span></label>
@@ -56,7 +57,7 @@
     <section class="panel">
       <h2>The same workflow in n8n</h2>
       <figure><a href="n8n-before.png"><img class="shot" src="n8n-before.png" width="1500" height="937" loading="lazy" alt="The order sync workflow open in n8n: webhook, get customers, create invoice, add row to order log, a deactivated Slack step and an email step that is not connected" /></a><figcaption>Before: it looks fine in the n8n editor. The check finds 8 problems, starting with a billing key typed into the invoice step.</figcaption></figure>
-      <figure style="margin:0"><a href="n8n-repaired.png"><img class="shot" src="n8n-repaired.png" width="1500" height="937" loading="lazy" alt="The repaired workflow in n8n: a step skips orders already seen, and create invoice has a separate path for errors that ends in a review list" /></a><figcaption>Repaired: orders that arrive twice are skipped, and an invoice that fails goes on a review list. The check finds nothing.</figcaption></figure>
+      <figure style="margin:0"><a href="n8n-repaired.png"><img class="shot" src="n8n-repaired.png" width="1500" height="937" loading="lazy" alt="The repaired workflow in n8n: a step skips orders already seen, and create invoice has a separate path for errors that ends in a review list" /></a><figcaption>Repaired: orders that arrive twice are skipped, and an invoice that fails goes on a review list. In the sample file the invoice step also sends an Idempotency-Key, so two copies in the same second give one invoice.</figcaption></figure>
     </section>
 
     <section class="panel">
@@ -64,7 +65,8 @@
       <ul class="plain">
         <li>Each kind of problem was planted, one at a time, in a workflow with none. The check found each one and nothing else.</li>
         <li>It was then run on 75 public exports from GitHub (35 n8n, 40 Make). That turned up false alarms, such as "YOUR_API_KEY" reported as a leaked key, which were fixed and added to the tests.</li>
-        <li>Only a sample of those findings was read by hand, so there is no accuracy figure for real workflows.</li>
+        <li>I read a sample of those findings by hand. Treat the list as a first look, not as a verdict.</li>
+        <li>Two rules come from repairing <a href="https://adnaneautomations.com/demos/agent-repair/">an AI agent in n8n</a>: a retry that never starts, and two copies that both pass "Remove Duplicates".</li>
       </ul>
     </section>
 
@@ -73,11 +75,11 @@
       <ul class="plain">
         <li>It reads the file only. It cannot see live runs, the data itself or your business rules.</li>
         <li>Some findings need a judgment. A limit of 50 records may be deliberate, and a repeated chat message may not matter.</li>
-        <li>A lookup followed by a filter or an IF step counts as a check for duplicates. The rules do not read whether it compares the right thing.</li>
+        <li>A lookup followed by a filter or an IF step counts as a check for duplicates. The rules do not read whether the right thing is compared.</li>
         <li>Sub-workflows are not followed, and code inside code steps is only searched for keys.</li>
       </ul>
-      <p style="margin:16px 0 0">Want a person to look at it? Answer a few questions and I write you a review by hand.</p>
-      <p class="row" style="margin:14px 0 0"><a class="btn btn--main" href="https://adnaneautomations.com/audit">Get a written review</a><a class="btn" href="https://github.com/AdnaneRkik/workflow-health-check">Read the code</a></p>
+      <p style="margin:16px 0 0">Want a person to look at it? Answer a few questions and I write you a review by hand. I am Adnane, a freelancer from Madrid: Top Rated Plus on Upwork, with 85 finished projects.</p>
+      <p class="row" style="margin:14px 0 0"><a class="btn btn--main" href="https://adnaneautomations.com/audit">Get a written review</a><a class="btn" href="https://github.com/AdnaneRkik/workflow-health-check">Read the code</a><a class="btn" href="https://adnaneautomations.com/about#faq">Common questions</a></p>
     </section>
   </main>
   <footer class="foot">Built by Adnane Rkik. The workflows and companies are samples.</footer>

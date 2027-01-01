@@ -37,10 +37,20 @@
       why: "Short outages and rate limits are normal. Without a retry, one brief failure loses the run.",
       fix: "Turn on retry with a wait between tries for steps that read data. For steps that create something, add duplicate protection first, then retry.",
     },
+    deadRetry: {
+      severity: "medium", title: "A retry that never starts",
+      why: "This step is set to try again after a failure, but also to accept error answers. n8n then counts every answer as a success, so a short outage is never tried again.",
+      fix: "Switch \"Never Error\" off, so that a failure counts as one. If you need the error answer, use the step's error output instead.",
+    },
     paging: {
       severity: "medium", title: "A list may be cut off after the first page",
       why: "Most services return a limited number of records per request. The workflow looks fine in testing and quietly misses records once there is more data.",
       fix: "Turn on Return All or pagination, or loop until no next page is returned. If the limit is deliberate, write that in the step's note.",
+    },
+    softDuplicate: {
+      severity: "low", title: "Two copies at the same moment can both pass",
+      why: "Remove Duplicates stops a repeat that comes later. When the same event arrives twice within a moment, both runs look before either has saved anything, and both go on.",
+      fix: "Save the event ID in a database with a unique key before you create anything, or send an Idempotency-Key if the receiving service supports one.",
     },
     disabled: {
       severity: "low", title: "Switched-off steps are still in the workflow",
@@ -78,11 +88,12 @@
     [/[?&](?:api[_-]?key|access[_-]?token|token|secret|key)=([A-Za-z0-9._-]{12,})/gi, "key in a web address"],
     [/discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]{20,}/g, "Discord webhook address"],
     [/\b\d{8,10}:AA[\w-]{30,}/g, "Telegram bot token"],
+    [/\bSG\.[\w-]{16,}\.[\w-]{16,}/g, "SendGrid key"],
     [/\b[a-z][a-z0-9+]*:\/\/[^\s/:@"'{}]+:([^\s/@"'{}]{4,})@/gi, "password in a web address"],
     // const apiKey = "..." in a code step, or "password": "..." in a request body
     [/(?:api[_-]?key|token|secret|passw(?:or)?d)["']?\s*[:=]\s*["'`](?=[^"'`]*\d)([^"'`\s{}$]{8,})["'`]/gi, "key written in code or text"],
   ];
-  const SECRET_NAME = /^(authorization|x-api-key|api[-_ ]?key|apikey|x-auth-token|access[-_]?token|auth[-_]?token|client[-_]?secret|password|secret)$/i;
+  const SECRET_NAME = /^(authorization|password|passwd|(client[-_]?|api[-_]?)?secret|(.+[-_ ])?(api[-_ ]?key|apikey|auth[-_]?key|subscription[-_]?key|access[-_]?token|auth[-_]?token|api[-_]?token|private[-_]?token))$/i;
   // YOUR_TOKEN, <api key>, __OPENAI_KEY__ and similar are blanks to fill in, not leaked keys
   const isPlaceholder = (v) => /your|replace|insert|change.?me|placeholder|example|x{5,}|\*{3,}/i.test(v) || /^[<[_{]/.test(v) || /^[A-Z]+([_-][A-Z]+)*$/.test(v);
   const isExpression = (v) => /^=/.test(v) || /\{\{.*\}\}/.test(v);
@@ -201,7 +212,9 @@
 
     // error alerts: a workflow that is itself the error handler, or only started by hand, needs none
     const automatic = live.some((n) => isTrigger(n) && !isManual(n) && t(n) !== "errorTrigger" && t(n) !== "executeWorkflowTrigger");
-    if (automatic && !(wf.settings && wf.settings.errorWorkflow)) c.add("noErrorPath", "Workflow settings", "no error workflow is set");
+    // n8n: a workflow that holds an Error Trigger is its own error workflow by default
+    const ownHandler = live.some((n) => t(n) === "errorTrigger");
+    if (automatic && !ownHandler && !(wf.settings && wf.settings.errorWorkflow)) c.add("noErrorPath", "Workflow settings", "no error workflow is set");
 
     for (const n of nodes) {
       if (n.disabled) c.add("disabled", n.name);
@@ -218,6 +231,7 @@
         if (ports.length < 2 || !last || !last.length) c.add("hiddenError", n.name, "has an error output that goes nowhere");
       }
       if (isOutside(n) && !n.retryOnFail) c.add("noRetry", n.name);
+      if (isHttp(n) && n.retryOnFail && (((params(n).options || {}).response || {}).response || {}).neverError) c.add("deadRetry", n.name, "retry and \"Never Error\" are both on");
       if (isHttp(n)) {
         const opt = params(n).options || {};
         if (method(n) === "GET" && !opt.pagination && looksLikeList(params(n).url)) c.add("paging", n.name, "reads a list, no pagination set");
@@ -226,32 +240,45 @@
       }
     }
 
+    // "save the event first, then ask whether it was new" is a check too, although the first step writes something
+    const ASKS_IF_NEW = /\b409\b|\bfirst\b|\balready\b|duplicate|conflict|\bclaimed\b|\bis_?new\b/i;
+    // the second way out of a step with "continue on error output" only runs when that step fails
+    const errorWay = (n, l) => n.onError === "continueErrorOutput" && l.port > 0;
+    const isClaim = (n) => {
+      const next = (out.get(n.name) || []).filter((l) => !errorWay(n, l)).map((l) => byName.get(l.node)).filter(Boolean);
+      return next.length > 0 && next.every((m) => /^(if|switch)$/.test(t(m)) && ASKS_IF_NEW.test(JSON.stringify(params(m))));
+    };
+
     // duplicates: walk forward from each webhook-style trigger until a guard is met
-    const hit = new Set();
+    const hit = new Set(), soft = new Set();
     for (const start of live.filter((n) => t(n) === "webhook" || /^(stripe|shopify|woocommerce|typeform|calendly|jotform|github)Trigger$/i.test(t(n)))) {
-      const seen = new Set(), queue = [[start.name, false]];
+      const seen = new Set(), queue = [[start.name, false, false]];
       while (queue.length) {
-        const [name, looked] = queue.pop();
-        const key = name + "|" + looked;
+        const [name, looked, removed] = queue.pop();
+        const key = name + "|" + looked + "|" + removed;
         if (seen.has(key)) continue;
         seen.add(key);
         const n = byName.get(name);
         if (!n) continue;
-        let nowLooked = looked;
+        let nowLooked = looked, nowRemoved = removed, claimed = false;
         if (!n.disabled) {
-          if (t(n) === "removeDuplicates") continue;
-          if (looked && /^(if|filter|switch)$/.test(t(n))) continue;
-          if (isWrite(n)) hit.add(n.name);
+          if (t(n) === "removeDuplicates") nowRemoved = true;
+          if (/^(if|filter|switch)$/.test(t(n)) && (looked || /\b409\b/.test(JSON.stringify(params(n))))) continue;
+          if (isWrite(n)) {
+            if (isClaim(n)) nowLooked = claimed = true;
+            else (removed ? soft : hit).add(n.name);
+          }
           if (isLookup(n)) nowLooked = true;
         }
-        (out.get(name) || []).forEach((l) => queue.push([l.node, nowLooked]));
+        (out.get(name) || []).filter((l) => !(claimed && errorWay(n, l))).forEach((l) => queue.push([l.node, nowLooked, nowRemoved]));
       }
     }
     hit.forEach((name) => c.add("duplicate", name, "runs after a webhook with no duplicate check before it"));
+    soft.forEach((name) => { if (!hit.has(name)) c.add("softDuplicate", name, "only Remove Duplicates stands before it"); });
 
     const pins = Object.keys(wf.pinData || {}).filter((k) => (wf.pinData[k] || []).length);
     pins.forEach((k) => c.add("pinned", k));
-    return { tool: "n8n", name: wf.name || "Untitled workflow", stepCount: nodes.length, checks: 9, findings: c.list() };
+    return { tool: "n8n", name: wf.name || "Untitled workflow", stepCount: nodes.length, checks: 11, findings: c.list() };
   }
 
   /* ---------- Make ---------- */

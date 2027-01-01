@@ -1,17 +1,17 @@
-/* Sample workflows. The keys below are fake and were never valid. */
+/* Sample workflows. The keys below are sample and were never valid. */
 (function (root, make) {
   if (typeof module === "object" && module.exports) module.exports = make();
   else root.SAMPLES = make();
 })(typeof self !== "undefined" ? self : this, function () {
   const link = (node) => [{ node, type: "main", index: 0 }];
-  const fakeKey = ["sk", "live", "NOTAREALKEY000demo"].join("_");
+  const sampleKey = ["sk", "live", "NOTAREALKEY000demo"].join("_");
 
   const orders = {
     name: "Order sync (sample)",
     nodes: [
       { id: "1", name: "New order webhook", type: "n8n-nodes-base.webhook", parameters: { path: "orders", httpMethod: "POST" } },
       { id: "2", name: "Get customers", type: "n8n-nodes-base.httpRequest", parameters: { url: "https://shop.example/api/customers" } },
-      { id: "3", name: "Create invoice", type: "n8n-nodes-base.httpRequest", parameters: { method: "POST", url: "https://billing.example/v1/invoices", sendHeaders: true, headerParameters: { parameters: [{ name: "Authorization", value: "Bearer " + fakeKey }] } } },
+      { id: "3", name: "Create invoice", type: "n8n-nodes-base.httpRequest", parameters: { method: "POST", url: "https://billing.example/v1/invoices", sendHeaders: true, headerParameters: { parameters: [{ name: "Authorization", value: "Bearer " + sampleKey }] } } },
       { id: "4", name: "Add row to order log", type: "n8n-nodes-base.googleSheets", parameters: { operation: "append" }, onError: "continueRegularOutput", retryOnFail: true },
       { id: "5", name: "Tell the warehouse", type: "n8n-nodes-base.slack", parameters: { text: "New order" }, disabled: true },
       { id: "6", name: "Old email step", type: "n8n-nodes-base.emailSend", parameters: { subject: "Order received" }, retryOnFail: true },
@@ -44,7 +44,7 @@
       { id: "1", name: "New order webhook", type: "n8n-nodes-base.webhook", parameters: { path: "orders", httpMethod: "POST" } },
       { id: "2", name: "Skip orders already seen", type: "n8n-nodes-base.removeDuplicates", parameters: { operation: "removeItemsSeenInPreviousExecutions" } },
       { id: "3", name: "Get customers", type: "n8n-nodes-base.httpRequest", parameters: { url: "https://shop.example/api/customers", options: { pagination: { pagination: { paginationMode: "responseContainsNextURL" } } } }, retryOnFail: true },
-      { id: "4", name: "Create invoice", type: "n8n-nodes-base.httpRequest", parameters: { method: "POST", url: "https://billing.example/v1/invoices", authentication: "genericCredentialType" }, credentials: { httpHeaderAuth: { id: "1", name: "Billing" } }, retryOnFail: true, onError: "continueErrorOutput" },
+      { id: "4", name: "Create invoice", type: "n8n-nodes-base.httpRequest", parameters: { method: "POST", url: "https://billing.example/v1/invoices", authentication: "genericCredentialType", sendHeaders: true, headerParameters: { parameters: [{ name: "Idempotency-Key", value: "=invoice-{{ $('New order webhook').item.json.body.id }}" }] } }, credentials: { httpHeaderAuth: { id: "1", name: "Billing" } }, retryOnFail: true, onError: "continueErrorOutput" },
       { id: "5", name: "Add or update order log", type: "n8n-nodes-base.googleSheets", parameters: { operation: "appendOrUpdate" }, retryOnFail: true },
       { id: "6", name: "Put on review list", type: "n8n-nodes-base.googleSheets", parameters: { operation: "appendOrUpdate" }, retryOnFail: true },
     ],
